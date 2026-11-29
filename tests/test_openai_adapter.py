@@ -73,6 +73,7 @@ class AdapterConversionTests(unittest.TestCase):
         error=__import__('urllib').error.HTTPError('url',404,'missing',{},None)
         with patch('urllib.request.urlopen',side_effect=error):
             with self.assertRaisesRegex(AdapterError,'listar modelos'): list_models('https://x/v1','FAKE_SECRET')
+        error.close()
 
     def test_models_listing_is_optional_for_common_failures(self):
         import urllib.error
@@ -161,6 +162,40 @@ class AdapterConversionTests(unittest.TestCase):
         hidden.assert_called_once()
         self.assertEqual(load(),previous); self.assertEqual(read_key(),'previous-secret')
         clear_key()
+
+    def test_validate_adapter_uses_gpt_oss_low_effort_and_256_tokens(self):
+        from core import cli
+        token=paths()['root']/'adapter.token'; token.parent.mkdir(parents=True,exist_ok=True); token.write_text('local-token')
+        response=MagicMock(); response.__enter__.return_value=response; response.__exit__.return_value=False
+        response.read.return_value=json.dumps({'type':'message','content':[{'type':'text','text':'OK'}]}).encode()
+        with patch('providers.adapter_service.start_service',return_value=False), patch('urllib.request.urlopen',return_value=response) as request:
+            cli.validate_adapter({'model':'openai/gpt-oss-120b'},'api-key-must-not-appear')
+        payload=json.loads(request.call_args.args[0].data)
+        self.assertEqual(payload['max_tokens'],256)
+        self.assertEqual(payload['output_config'],{'effort':'low'})
+        self.assertNotIn('api-key-must-not-appear',request.call_args.args[0].data.decode())
+
+    def test_validate_adapter_rejects_missing_or_invalid_content(self):
+        from core import cli
+        token=paths()['root']/'adapter.token'; token.parent.mkdir(parents=True,exist_ok=True); token.write_text('local-token')
+        for body in ({'type':'message','content':[]},{'type':'message','content':[{'type':'text','text':''}]},{'type':'error'}):
+            response=MagicMock(); response.__enter__.return_value=response; response.__exit__.return_value=False; response.read.return_value=json.dumps(body).encode()
+            with patch('providers.adapter_service.start_service',return_value=False), patch('urllib.request.urlopen',return_value=response):
+                with self.assertRaisesRegex(RuntimeError,'Anthropic Messages|conteúdo válido') as error:
+                    cli.validate_adapter({'model':'openai/gpt-oss-120b'},'private-api-key')
+                self.assertNotIn('private-api-key',str(error.exception))
+
+    def test_validate_adapter_sanitizes_authentication_errors(self):
+        from core import cli
+        import urllib.error
+        token=paths()['root']/'adapter.token'; token.parent.mkdir(parents=True,exist_ok=True); token.write_text('local-token')
+        for status in (401,403):
+            error=urllib.error.HTTPError('url',status,'denied',{},None)
+            with patch('providers.adapter_service.start_service',return_value=False), patch('urllib.request.urlopen',side_effect=error):
+                with self.assertRaisesRegex(RuntimeError,'autenticação rejeitada') as caught:
+                    cli.validate_adapter({'model':'openai/gpt-oss-120b'},'private-api-key')
+                self.assertNotIn('private-api-key',str(caught.exception))
+            error.close()
 
     def test_groq_config_and_test_do_not_require_models_listing(self):
         from core import cli

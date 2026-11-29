@@ -67,14 +67,30 @@ def configure(mode=None):
 
 def validate_adapter(cfg,secret):
     from providers.adapter_service import start_service,stop_service,PORT
-    import urllib.request,json
+    import urllib.request,urllib.error,json
     started=start_service()
     # Resolve FTA_HOME consistently rather than assuming the default location.
     token=__import__('core.runtime',fromlist=['paths']).paths()['root']/'adapter.token'
     try:
-        req=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/messages',data=json.dumps({'model':cfg['model'],'max_tokens':8,'messages':[{'role':'user','content':'Responda apenas OK.'}]}).encode(),headers={'content-type':'application/json','x-api-key':token.read_text().strip()})
-        with urllib.request.urlopen(req,timeout=90) as response: result=json.loads(response.read())
-        if result.get('type')!='message' or not isinstance(result.get('content'),list): raise RuntimeError('Resposta convertida não corresponde a Anthropic Messages.')
+        body={'model':cfg['model'],'max_tokens':256,'messages':[{'role':'user','content':'Responda apenas OK.'}]}
+        if cfg['model'] in ('openai/gpt-oss-20b','openai/gpt-oss-120b'):
+            body['output_config']={'effort':'low'}
+        req=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/messages',data=json.dumps(body).encode(),headers={'content-type':'application/json','x-api-key':token.read_text().strip()})
+        try:
+            with urllib.request.urlopen(req,timeout=90) as response: result=json.loads(response.read())
+        except urllib.error.HTTPError as e:
+            detail='autenticação rejeitada' if e.code in (401,403) else 'modelo indisponível' if e.code==404 else f'validação falhou (HTTP {e.code})'
+            raise RuntimeError('Validação da geração real: '+detail+'.') from None
+        except (urllib.error.URLError,TimeoutError,OSError) as e:
+            raise RuntimeError(f'Falha de rede durante validação ({type(e).__name__}).') from None
+        except (json.JSONDecodeError,UnicodeDecodeError):
+            raise RuntimeError('Resposta inválida durante validação (JSON malformado).') from None
+        if not isinstance(result,dict) or result.get('type')!='message' or not isinstance(result.get('content'),list):
+            raise RuntimeError('Resposta convertida não corresponde a Anthropic Messages.')
+        content=result['content']
+        valid_text=any(isinstance(block,dict) and block.get('type')=='text' and isinstance(block.get('text'),str) and bool(block['text'].strip()) for block in content)
+        valid_tool=any(isinstance(block,dict) and block.get('type')=='tool_use' and isinstance(block.get('name'),str) and bool(block['name']) and isinstance(block.get('input'),dict) for block in content)
+        if not (valid_text or valid_tool): raise RuntimeError('Resposta Anthropic Messages sem conteúdo válido.')
     finally:
         if started: stop_service()
 
