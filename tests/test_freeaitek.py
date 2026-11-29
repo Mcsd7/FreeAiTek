@@ -92,6 +92,7 @@ class FreeAiTekTests(unittest.TestCase):
         with patch('builtins.input',return_value='REMOVER'): uninstall()
         self.assertFalse(p['root'].exists()); self.assertTrue((p['claude_home']/'settings.json').exists())
         self.assertTrue(list((self.home/'.freeaitek-backups').glob('*.tar.gz')))
+        self.assertIn(list((self.home/'.freeaitek-backups').glob('*.tar.gz'))[0],manager.list_backups())
 
     def test_dependency_installer_is_not_eager(self):
         with patch.object(installer,'is_termux',return_value=False):

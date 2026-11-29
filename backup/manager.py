@@ -21,7 +21,8 @@ def create_backup():
     out.chmod(0o600); return out
 
 def list_backups():
-    d=paths()['root']/'backups'; return sorted(d.glob('*.tar.gz')) if d.exists() else []
+    d=paths()['root']/'backups'; external=Path.home()/'.freeaitek-backups'
+    return sorted(set(d.glob('*.tar.gz') if d.exists() else []) | set(external.glob('*.tar.gz') if external.exists() else []))
 
 def restore(path):
     p=paths(); path=Path(path); staging=Path(tempfile.mkdtemp(prefix='.fta-restore-',dir=Path.home()))
