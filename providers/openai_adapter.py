@@ -96,11 +96,17 @@ def anthropic_to_openai(body):
 
 
 def openai_to_anthropic(data, model):
-    try: choice = data["choices"][0]
-    except (KeyError, IndexError, TypeError): raise AdapterError("Resposta OpenAI-compatible sem choices[0].") from None
+    try:
+        if not isinstance(data,dict) or not isinstance(data.get('choices'),list) or not data['choices'] or not isinstance(data['choices'][0],dict):
+            raise AdapterError("Resposta OpenAI-compatible sem choices[0].",502)
+        choice = data["choices"][0]
+        if not isinstance(choice.get('message'),dict): raise AdapterError("Resposta OpenAI-compatible sem message válida.",502)
+    except (KeyError, IndexError, TypeError): raise AdapterError("Resposta OpenAI-compatible sem choices[0].",502) from None
     msg = choice.get("message") or {}
     content = []
-    if msg.get("content"): content.append({"type": "text", "text": msg["content"]})
+    if msg.get("content") is not None:
+        if not isinstance(msg['content'],str): raise AdapterError("Resposta OpenAI-compatible contém conteúdo inválido.",502)
+        if msg['content']: content.append({"type": "text", "text": msg["content"]})
     elif msg.get("refusal"): content.append({"type":"text","text":msg["refusal"]})
     for call in msg.get("tool_calls", []):
         fn = call.get("function", {}); raw = fn.get("arguments", "{}")
@@ -209,6 +215,6 @@ def list_models(base_url, api_key):
         with urllib.request.urlopen(req, timeout=20) as response: data=json.loads(response.read())
         return [item["id"] for item in data.get("data", []) if isinstance(item, dict) and item.get("id")]
     except urllib.error.HTTPError as e:
-        raise AdapterError(f"Não foi possível listar modelos (HTTP {e.code}).") from None
+        raise AdapterError(f"Não foi possível listar modelos (HTTP {e.code}).",e.code) from None
     except Exception as e:
         raise AdapterError(f"Falha ao listar modelos ({type(e).__name__}).") from None

@@ -74,6 +74,39 @@ class AdapterConversionTests(unittest.TestCase):
         with patch('urllib.request.urlopen',side_effect=error):
             with self.assertRaisesRegex(AdapterError,'listar modelos'): list_models('https://x/v1','FAKE_SECRET')
 
+    def test_models_listing_is_optional_for_common_failures(self):
+        import urllib.error
+        for status in (403,404):
+            error=urllib.error.HTTPError('url',status,'unavailable',{},None)
+            with patch('urllib.request.urlopen',side_effect=error):
+                with self.assertRaises(AdapterError): list_models('https://x/v1','FAKE_SECRET')
+            error.close()
+        with patch('urllib.request.urlopen',side_effect=urllib.error.URLError('offline')):
+            with self.assertRaisesRegex(AdapterError,'Falha ao listar modelos'): list_models('https://x/v1','FAKE_SECRET')
+
+    def test_real_chat_completion_success_auth_model_and_invalid_response(self):
+        import urllib.error
+        body={'model':'openai/gpt-oss-120b','max_tokens':1,'messages':[{'role':'user','content':'OK'}]}
+        response=MagicMock(); response.__enter__.return_value=response; response.__exit__.return_value=False
+        response.read.return_value=json.dumps({'choices':[{'message':{'content':'OK'},'finish_reason':'stop'}]}).encode()
+        with patch('urllib.request.urlopen',return_value=response):
+            result=openai_to_anthropic(forward(body,'https://x/v1','FAKE_SECRET'),'m')
+        self.assertEqual(result['content'][0]['text'],'OK')
+        for status, message in ((401,'autenticação rejeitada'),(403,'autenticação rejeitada'),(404,'modelo indisponível')):
+            error=urllib.error.HTTPError('url',status,'failed',{},None)
+            with patch('urllib.request.urlopen',side_effect=error):
+                with self.assertRaisesRegex(AdapterError,message) as caught: forward(body,'https://x/v1','FAKE_SECRET')
+            self.assertNotIn('FAKE_SECRET',str(caught.exception)); error.close()
+        response.read.return_value=b'{broken'
+        with patch('urllib.request.urlopen',return_value=response):
+            with self.assertRaisesRegex(AdapterError,'JSON inválido'): forward(body,'https://x/v1','FAKE_SECRET')
+        with self.assertRaisesRegex(AdapterError,'sem choices'):
+            openai_to_anthropic({},'m')
+        response.read.return_value=json.dumps({'choices':[{'message':{'content':42}}]}).encode()
+        with patch('urllib.request.urlopen',return_value=response):
+            with self.assertRaisesRegex(AdapterError,'conteúdo inválido'):
+                openai_to_anthropic(forward(body,'https://x/v1','FAKE_SECRET'),'m')
+
     def test_openai_sse_is_translated_incrementally_with_tool_json(self):
         chunks=[
           {'id':'stream-1','choices':[{'delta':{'content':'hello'},'finish_reason':None}]},
@@ -127,6 +160,21 @@ class AdapterConversionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'simulated adapter failure'): cli.configure('g')
         hidden.assert_called_once()
         self.assertEqual(load(),previous); self.assertEqual(read_key(),'previous-secret')
+        clear_key()
+
+    def test_groq_config_and_test_do_not_require_models_listing(self):
+        from core import cli
+        for _ in range(3):
+            with patch('builtins.input',return_value=''), patch('getpass.getpass',return_value='temporary-secret'), patch('core.cli.list_models',side_effect=AdapterError('models unavailable')), patch('core.cli.validate_adapter') as validate, patch('core.cli.log'):
+                cli.configure('g')
+                validate.assert_called_once()
+            self.assertEqual(load()['model'],'openai/gpt-oss-120b')
+            self.assertEqual(read_key(),'temporary-secret')
+            clear_key()
+        save({'provider':'groq','endpoint':'https://api.groq.com/openai/v1','model':'manual-model'}); write_key('temporary-secret')
+        with patch('core.cli.list_models',side_effect=AssertionError('must not list models')), patch('core.cli.validate_adapter') as validate:
+            cli.test_connection()
+        validate.assert_called_once()
         clear_key()
 
 

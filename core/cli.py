@@ -41,13 +41,13 @@ def configure(mode=None):
     secret=getpass.getpass('Chave API (entrada oculta): ').strip()
     if not secret: raise RuntimeError('Chave vazia; configuração não alterada.')
     if cfg['provider'] in ('groq','openai-compatible'):
+        # /models is only a convenience. Providers may deny or omit this endpoint;
+        # the real chat completion below is the definitive validation.
         try: models=list_models(cfg['endpoint'],secret)
         except AdapterError:
-            if cfg['provider']=='groq': raise
-            models=[]; print('Endpoint sem listagem de modelos; usando o identificador manual informado.')
+            models=[]; print('Listagem de modelos indisponível; validando o modelo informado por uma geração real.')
         if models:
             print('Modelos disponíveis: '+', '.join(models[:40]))
-            if cfg['model'] not in models: raise RuntimeError('Modelo não consta na lista do provedor; configuração não alterada.')
         # Store temporarily so the local adapter can exercise the complete Messages path.
         previous_cfg=store.load(); previous_key=read_key()
         try:
@@ -58,7 +58,7 @@ def configure(mode=None):
             if previous_key: write_key(previous_key)
             else: clear_key()
             raise
-        print('[OK] Provedor acessível\n[OK] Autenticação\n[OK] Modelo disponível\n[OK] Adaptador funcionando\n[OK] Anthropic Messages validado')
+        print('[OK] Geração real confirmada\n[OK] Adaptador funcionando\n[OK] Anthropic Messages validado')
         log('provider configured mode='+cfg['provider'])
         print('Configuração validada e salva com permissões restritas.'); return
     print('Validando com requisição real; o provedor pode cobrar o uso mínimo.')
@@ -93,18 +93,10 @@ def test_connection():
     if not key: raise RuntimeError('Nenhuma chave gerenciada. Use fta config ou claude auth login.')
     if cfg.get('provider') in ('groq','openai-compatible'):
         print('[OK] Credencial local configurada')
-        try: models=list_models(cfg['endpoint'],key)
-        except AdapterError as e:
-            print('[FALHA] Provedor/autenticação: '+str(e)); raise
-        print('[OK] Provedor acessível\n[OK] Autenticação')
-        if cfg['model'] not in models:
-            print('[FALHA] Modelo não disponível')
-            raise RuntimeError('Modelo não disponível no provedor: '+cfg['model'])
-        print('[OK] Modelo disponível')
         try: validate_adapter(cfg,key)
         except Exception as e:
-            print('[FALHA] Adaptador ou Anthropic Messages: '+str(e)); raise
-        print('[OK] Adaptador funcionando\n[OK] Anthropic Messages validado'); return
+            print('[FALHA] Geração real/adaptador Anthropic Messages: '+str(e)); raise
+        print('[OK] Geração real confirmada\n[OK] Adaptador funcionando\n[OK] Anthropic Messages validado'); return
     provider=CompatibleProvider(cfg['endpoint'],cfg['model']) if cfg.get('provider')=='anthropic-compatible' else AnthropicProvider()
     provider.validate(key); print('Conexão validada pela API.')
 
