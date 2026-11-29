@@ -46,17 +46,27 @@ class AdapterConversionTests(unittest.TestCase):
         self.assertEqual(got['reasoning_effort'],'high'); self.assertFalse(got['parallel_tool_calls'])
 
     def test_http_errors_are_sanitized(self):
-        cases={401:'autenticação rejeitada',403:'autenticação rejeitada',404:'modelo indisponível',429:'limite do provedor atingido',500:'provedor retornou erro'}
-        for status,expected in cases.items():
+        cases={401:('autenticação rejeitada',401),403:('autenticação rejeitada',403),404:('modelo indisponível',404),429:('limite do provedor atingido',429),502:('provedor retornou erro',502),500:('provedor retornou erro',500)}
+        for status,(expected,preserved_status) in cases.items():
             error=__import__('urllib').error.HTTPError('url',status,'bad',{},None)
             with patch('urllib.request.urlopen',side_effect=error):
                 with self.assertRaisesRegex(AdapterError,expected) as caught: forward({'model':'m','messages':[]},'https://x/v1','FAKE_SECRET')
+            self.assertEqual(caught.exception.http_status,preserved_status)
             self.assertNotIn('FAKE_SECRET',str(caught.exception))
             error.close()
         with patch('urllib.request.urlopen',side_effect=TimeoutError()):
             with self.assertRaisesRegex(AdapterError,'TimeoutError'): forward({'model':'m','messages':[]},'https://x/v1','FAKE_SECRET')
         with patch('urllib.request.urlopen',side_effect=__import__('urllib').error.URLError('offline')):
             with self.assertRaisesRegex(AdapterError,'URLError'): forward({'model':'m','messages':[]},'https://x/v1','FAKE_SECRET')
+
+    def test_stream_http_errors_preserve_auth_and_gateway_statuses(self):
+        import urllib.error
+        for status in (401,403,404,429,502):
+            error=urllib.error.HTTPError('url',status,'failed',{},None)
+            with patch('urllib.request.urlopen',side_effect=error):
+                with self.assertRaises(AdapterError) as caught: open_stream({'model':'m','messages':[]},'https://x/v1','FAKE_SECRET')
+            self.assertEqual(caught.exception.http_status,status)
+            error.close()
 
     def test_upstream_payload_and_model_listing(self):
         response=MagicMock(); response.__enter__.return_value=response; response.__exit__.return_value=False
@@ -195,6 +205,22 @@ class AdapterConversionTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,'autenticação rejeitada') as caught:
                     cli.validate_adapter({'model':'openai/gpt-oss-120b'},'private-api-key')
                 self.assertNotIn('private-api-key',str(caught.exception))
+            error.close()
+
+    def test_validate_adapter_displays_sanitized_local_error_message(self):
+        from core import cli
+        import urllib.error
+        token=paths()['root']/'adapter.token'; token.parent.mkdir(parents=True,exist_ok=True); token.write_text('local-token')
+        secret='must-never-be-shown'
+        body=json.dumps({'type':'error','error':{'message':f'autenticação rejeitada ({secret})'}}).encode()
+        for status in (401,403):
+            error=urllib.error.HTTPError('local',status,'denied',{},None); error.read=lambda:body
+            with patch('providers.adapter_service.start_service',return_value=False), patch('urllib.request.urlopen',side_effect=error):
+                with self.assertRaisesRegex(RuntimeError,f'HTTP {status}') as caught:
+                    cli.validate_adapter({'model':'openai/gpt-oss-120b'},secret)
+            self.assertIn('autenticação rejeitada',str(caught.exception))
+            self.assertIn('[REDACTED]',str(caught.exception))
+            self.assertNotIn(secret,str(caught.exception))
             error.close()
 
     def test_groq_config_and_test_do_not_require_models_listing(self):

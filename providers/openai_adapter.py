@@ -131,8 +131,7 @@ def forward(body, base_url, api_key, timeout=600):
     except urllib.error.HTTPError as e:
         # Provider response bodies sometimes echo request metadata; never relay them verbatim.
         detail = "autenticação rejeitada" if e.code in (401, 403) else "modelo indisponível" if e.code == 404 else "limite do provedor atingido" if e.code == 429 else "provedor retornou erro"
-        status=e.code if e.code in (401,404,429) else 502
-        raise AdapterError(f"{detail} (HTTP {e.code}).",status) from None
+        raise AdapterError(f"{detail} (HTTP {e.code}).",e.code) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise AdapterError(f"Falha de rede com o provedor ({type(e).__name__}).",504 if isinstance(e,TimeoutError) else 502) from None
     except json.JSONDecodeError:
@@ -145,8 +144,7 @@ def open_stream(body, base_url, api_key, timeout=600):
     try: return urllib.request.urlopen(req,timeout=timeout)
     except urllib.error.HTTPError as e:
         detail='autenticação rejeitada' if e.code in (401,403) else 'modelo indisponível' if e.code==404 else 'limite do provedor atingido' if e.code==429 else 'provedor retornou erro'
-        status=e.code if e.code in (401,404,429) else 502
-        raise AdapterError(f'{detail} (HTTP {e.code}).',status) from None
+        raise AdapterError(f'{detail} (HTTP {e.code}).',e.code) from None
     except (urllib.error.URLError,TimeoutError,OSError) as e:
         raise AdapterError(f'Falha de rede com o provedor ({type(e).__name__}).',504 if isinstance(e,TimeoutError) else 502) from None
 

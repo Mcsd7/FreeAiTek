@@ -79,8 +79,17 @@ def validate_adapter(cfg,secret):
         try:
             with urllib.request.urlopen(req,timeout=90) as response: result=json.loads(response.read())
         except urllib.error.HTTPError as e:
-            detail='autenticação rejeitada' if e.code in (401,403) else 'modelo indisponível' if e.code==404 else f'validação falhou (HTTP {e.code})'
-            raise RuntimeError('Validação da geração real: '+detail+'.') from None
+            detail=''
+            try:
+                error_data=json.loads(e.read())
+                error_obj=error_data.get('error',{}) if isinstance(error_data,dict) else {}
+                if isinstance(error_obj,dict) and isinstance(error_obj.get('message'),str): detail=error_obj['message']
+            except (ValueError,UnicodeDecodeError,OSError): pass
+            if not detail:
+                detail='autenticação rejeitada' if e.code in (401,403) else 'modelo indisponível' if e.code==404 else 'erro retornado pelo adaptador local'
+            if secret: detail=detail.replace(secret,'[REDACTED]')
+            detail=' '.join(detail.split())[:500]
+            raise RuntimeError(f'Validação da geração real (HTTP {e.code}): {detail}') from None
         except (urllib.error.URLError,TimeoutError,OSError) as e:
             raise RuntimeError(f'Falha de rede durante validação ({type(e).__name__}).') from None
         except (json.JSONDecodeError,UnicodeDecodeError):
