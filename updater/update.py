@@ -1,6 +1,19 @@
 from installer.install import install
+from backup.manager import create_backup
 
-def update(): return install()
+def update():
+    # Credentials and provider settings are captured before a potentially large update.
+    create_backup()
+    from core.runtime import paths
+    p=paths(); active=p['root']/'current'
+    previous=active.resolve().name if active.exists() else None
+    try: return install()
+    except Exception:
+        current=active.resolve().name if active.exists() else None
+        if previous and current != previous:
+            link=p['root']/'current.rollback'; link.unlink(missing_ok=True)
+            link.symlink_to(__import__('pathlib').Path('versions')/previous); link.replace(active)
+        raise
 def rollback(version=None):
     from core.runtime import paths
     p=paths(); versions=sorted((x for x in p['versions'].iterdir() if x.is_dir() and (x/'claude').is_file()),key=lambda x:x.stat().st_mtime,reverse=True)

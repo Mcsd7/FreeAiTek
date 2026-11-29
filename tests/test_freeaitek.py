@@ -43,7 +43,7 @@ class FreeAiTekTests(unittest.TestCase):
         error.close()
         self.assertNotIn('secret-sample',str(e.exception))
     def test_update_delegates_to_installer(self):
-        with patch('updater.update.install',return_value='1.2.3') as fn:
+        with patch('updater.update.create_backup'), patch('updater.update.install',return_value='1.2.3') as fn:
             self.assertEqual(updater.update(),'1.2.3'); fn.assert_called_once()
     def test_rollback_activates_prior_version(self):
         p=runtime.paths(); p['versions'].mkdir(parents=True); old=p['versions']/'1.0.0'; new=p['versions']/'2.0.0'; old.mkdir(); new.mkdir(); (old/'claude').touch(); (new/'claude').touch()
